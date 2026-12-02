@@ -50,6 +50,10 @@ public class WZ {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
+  [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
+  [DllImport("user32.dll")] public static extern bool GetMonitorInfoW(IntPtr m, ref MONITORINFO mi);
+  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
   public delegate bool EnumProc(IntPtr h, IntPtr p);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   public static List<IntPtr> All() { var l = new List<IntPtr>(); EnumWindows((h,p)=>{ l.Add(h); return true; }, IntPtr.Zero); return l; }
@@ -70,14 +74,22 @@ foreach ($h in [WZ]::All()) {
     $r = New-Object WZ+RECT
     [void][WZ]::GetWindowRect($h, [ref]$r)
     $cloaked = 0
-    [void][WZ]::DwmGetWindowAttribute($h, 14, [ref]$cloaked, 4)   # DWMWA_CLOAKED
+    $cloakHr = [WZ]::DwmGetWindowAttribute($h, 14, [ref]$cloaked, 4)   # DWMWA_CLOAKED
+    $mi = New-Object WZ+MONITORINFO
+    $mi.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($mi)
+    $mon = [WZ]::MonitorFromWindow($h, 2)   # DEFAULTTONEAREST
+    $monText = 'unknown'
+    if ([WZ]::GetMonitorInfoW($mon, [ref]$mi)) {
+        $monText = '{0},{1} {2}x{3} primary={4}' -f $mi.rcMonitor.Left, $mi.rcMonitor.Top, ($mi.rcMonitor.Right - $mi.rcMonitor.Left), ($mi.rcMonitor.Bottom - $mi.rcMonitor.Top), (($mi.dwFlags -band 1) -ne 0)
+    }
     $probe += [pscustomobject]@{
         Hwnd        = ('0x{0:X}' -f [int64]$h)
         Pid         = $owner
         Visible     = [WZ]::IsWindowVisible($h)
         HungFlag    = [WZ]::IsHungAppWindow($h)
         LoopAnswers = $answered
-        Cloaked     = $cloaked
+        Cloaked     = ('{0} (hr=0x{1:X8})' -f $cloaked, $cloakHr)
+        Monitor     = $monText
         Rect        = '{0},{1} {2}x{3}' -f $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top)
         Title       = $title.ToString()
     }
@@ -146,10 +158,15 @@ if (Test-Path $runtime) {
     Copy-Item (Join-Path $runtime 'wezterm.log') -Destination $outDir -ErrorAction SilentlyContinue
 }
 
+# If DWM refuses to hand over the surface, the window can be visible but blank.
+$flushHr = [WZ]::DwmFlush()
+Write-Host "DwmFlush: hr=$flushHr"
+
 Write-Host ''
 Write-Host 'Done. The interesting parts:'
 Write-Host '  windows.txt            - LoopAnswers=False or HungFlag=True points at the message loop'
 Write-Host '  process-<pid>.txt      - a thread stuck Running with growing CpuMs is a spin'
 Write-Host '  stacks-<pid>-1/2.txt   - diff the two samples; identical = wedged, different = slow'
+Write-Host '  windows.txt            - Check for Cloaked != 0 and which Monitor the window thinks it is on'
 Write-Host ''
 Write-Host 'If the freeze reproduces, run this and share the folder.'

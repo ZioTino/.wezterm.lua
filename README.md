@@ -118,3 +118,35 @@ it WezTerm falls back silently and the tab bar glyphs break.
 `window_background_image` points at
 `$HOME\Documents\Tino\CORSAIR_2022_Wallpaper_01_dark.jpg`. It is only set if the
 file exists, so a clone on another machine starts without a broken background.
+
+## Debugging the post-suspend freeze
+
+Known symptom: after a Modern Standby (sleep/lock) cycle the window stays
+visible but never draws again. `tools/` has three scripts for it.
+
+### `start-debug.ps1`
+
+`WEZTERM_LOG` is an environment variable read at process start; it cannot be set
+from `wezterm.lua` and cannot be applied to a running instance.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\start-debug.ps1
+```
+
+Sets `WEZTERM_LOG=wezterm_gui::termwindow=debug,info` and starts a new GUI. The
+log lands in `%USERPROFILE%\.local\share\wezterm\wezterm-gui.exe-log-<pid>.txt`
+and is created only once something is logged. Without `-Quiet` it records every
+`WindowEvent`, which is what distinguishes "the mux stopped delivering content"
+from "DWM stopped presenting".
+
+### `capture-freeze.ps1`
+
+Run it while the window is stuck. Records window responsiveness
+(`WM_NULL`/`SMTO_ABORTIFHUNG`), the DWM cloaked state, which monitor the window
+believes it is on, per-thread CPU, and two noninvasive `cdb` stack samples a few
+seconds apart.
+
+### `revive-window.ps1`
+
+Tries `AttachThreadInput` + `SetForegroundWindow`, then a resize, then
+`DwmFlush`, verifying each step by hashing `PrintWindow` output.
