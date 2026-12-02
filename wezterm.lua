@@ -1,5 +1,5 @@
 -- WezTerm configuration
--- https://github.com/ZioTino/wezterm-config
+-- https://github.com/ZioTino/.wezterm.lua
 --
 -- This file lives in a git repo and is loaded through ~/.wezterm.lua,
 -- which keeps the config path stable for the wezterm client/gui handshake.

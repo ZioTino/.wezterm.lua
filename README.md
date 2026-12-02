@@ -1,4 +1,4 @@
-# wezterm-config
+# .wezterm.lua
 
 Personal [WezTerm](https://wezterm.org) configuration.
 
@@ -12,10 +12,16 @@ it is tuned to one machine and one keyboard layout (en-GB).
 | `wezterm.lua` | The actual configuration. This is the file to edit. |
 | `~/.wezterm.lua` | Entry point that loads this repo. Lives outside the repo on purpose, see below. |
 
+> **About the name.** The repo is called `.wezterm.lua`, which is also the name
+> of a file WezTerm treats as a config. That looks like the two are the same
+> thing; they are not. The repo is checked out into `~/.config/wezterm/` and the
+> real entry point is a small `~/.wezterm.lua` stub. See
+> [Why the loader stub](#why-the-loader-stub).
+
 ## Install
 
 ```powershell
-git clone https://github.com/ZioTino/wezterm-config.git "$HOME\.config\wezterm"
+git clone https://github.com/ZioTino/.wezterm.lua.git "$HOME\.config\wezterm"
 ```
 
 Then create `$HOME\.wezterm.lua`:
@@ -57,6 +63,24 @@ whether the new process can hand work to the existing one — if the paths diffe
 So the *path* has to stay stable regardless of where the repo lives. Keeping
 `$HOME/.wezterm.lua` as a two-line loader means the repo can be moved, re-cloned,
 or is absent entirely without changing the config path.
+
+### Don't point a config path at the repo directory
+
+Because the repo is named `.wezterm.lua`, it is tempting to either
+
+- clone it straight to `$HOME/.wezterm.lua`, or
+- clone it to `$HOME/.config/wezterm/wezterm.lua`.
+
+Both break, quietly. A **directory** sitting at a config path is not an error:
+WezTerm's loader only distinguishes `NotFound` from other errors, and an
+`--config-file` that is a directory is simply skipped. Verified on
+`20261129`: config fell back to the built-in defaults with no message on stderr
+and no log line, so the symptom is "my whole config stopped working".
+
+The same reasoning rules out replacing the stub with a symlink to the repo's
+`wezterm.lua`: creating symlinks needs Developer Mode or elevation on Windows,
+and this machine has neither — WezTerm itself fails with `os error 1314` trying
+to create its own agent symlink.
 
 ## Bindings
 
