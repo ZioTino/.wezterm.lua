@@ -103,44 +103,4 @@ bar.apply_to_config(config, {
   },
 })
 
--- ----------------------------------------------------------- diagnostics
--- Undocking while fullscreen leaves the window visually stuck. Set
--- WEZTERM_DIAG=1 before starting wezterm to record what the window does
--- across display changes; the log goes to the file named below.
-if os.getenv 'WEZTERM_DIAG' == '1' then
-  local log_path = wezterm.home_dir .. '/wezterm-diag.log'
-  local function log(line)
-    local fh = io.open(log_path, 'a')
-    if fh then
-      fh:write(os.date '%Y-%m-%d %H:%M:%S ' .. line .. '\n')
-      fh:close()
-    end
-  end
-
-  wezterm.on('window-resized', function(window)
-    local d = window:get_dimensions()
-    log(string.format(
-      'resized  %dx%d dpi=%d fullscreen=%s',
-      d.pixel_width,
-      d.pixel_height,
-      d.dpi,
-      tostring(d.is_full_screen)
-    ))
-  end)
-
-  wezterm.on('window-focus-changed', function(window)
-    local d = window:get_dimensions()
-    log(string.format(
-      'focus=%s %dx%d dpi=%d fullscreen=%s',
-      tostring(window:is_focused()),
-      d.pixel_width,
-      d.pixel_height,
-      d.dpi,
-      tostring(d.is_full_screen)
-    ))
-  end)
-
-  log '--- wezterm started ---'
-end
-
 return config
