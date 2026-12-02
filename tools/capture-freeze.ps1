@@ -82,7 +82,7 @@ foreach ($h in [WZ]::All()) {
         Title       = $title.ToString()
     }
 }
-$probe | Format-List | Out-String -Width 200 | Tee-Object (Join-Path $outDir 'windows.txt') | Write-Host
+$probe | Format-List | Out-String -Width 200 | Tee-Object -FilePath (Join-Path $outDir 'windows.txt') -Encoding utf8 | Write-Host
 
 # --- process state -----------------------------------------------------------
 foreach ($g in $guis) {
@@ -109,7 +109,7 @@ foreach ($g in $guis) {
         ''
         'per-thread state (one busy thread at high CpuMs in Running is a spin):'
         ($threads | Format-Table -AutoSize | Out-String -Width 200)
-    ) | Set-Content -Path $path
+    ) | Out-File -FilePath $path -Encoding utf8
     Write-Host (Get-Content $path | Select-Object -First 8)
 
     # stack sample twice, a moment apart: identical stacks across both samples
