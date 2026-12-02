@@ -134,8 +134,14 @@ $runtime = Join-Path $env:USERPROFILE '.local\share\wezterm'
 if (Test-Path $runtime) {
     Get-ChildItem $runtime -Filter '*-log-*.txt' -ErrorAction SilentlyContinue |
         ForEach-Object {
-            $hit = $guis.Id | Where-Object { $_.ToString() -eq ($_.Split('-')[-1] -replace '\.txt$','') }
-            Copy-Item $_.FullName -Destination $outDir -ErrorAction SilentlyContinue
+            # filename is <exe>-log-<pid>.txt - pull the pid out of the NAME,
+            # never call .Split() on a process id
+            if ($_.Name -match '-log-(\d+)\.txt$') {
+                $logPid = [int]$Matches[1]
+                if ($guis.Id -contains $logPid) {
+                    Copy-Item $_.FullName -Destination $outDir -ErrorAction SilentlyContinue
+                }
+            }
         }
     Copy-Item (Join-Path $runtime 'wezterm.log') -Destination $outDir -ErrorAction SilentlyContinue
 }
