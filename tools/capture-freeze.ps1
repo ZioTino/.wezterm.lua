@@ -82,7 +82,9 @@ foreach ($h in [WZ]::All()) {
         Title       = $title.ToString()
     }
 }
-$probe | Format-List | Out-String -Width 200 | Tee-Object -FilePath (Join-Path $outDir 'windows.txt') -Encoding utf8 | Write-Host
+$probeText = $probe | Format-List | Out-String -Width 200
+$probeText | Out-File -FilePath (Join-Path $outDir 'windows.txt') -Encoding utf8
+Write-Host $probeText
 
 # --- process state -----------------------------------------------------------
 foreach ($g in $guis) {

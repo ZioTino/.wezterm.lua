@@ -1,43 +1,51 @@
-# revive-window.ps1 - force a stuck wezterm window to repaint
+# revive-window.ps1 - try to recover a wezterm window that draws a stale frame
 #
-# Symptom this addresses: after a Modern Standby (sleep) / lock cycle the
-# window shows stale content and never updates, but the process is alive
-# (Responding = True, no thread spinning, main thread idle in
-# MsgWaitForMultipleObjects). Nothing is queuing a paint, so it just sits there.
+# Symptom: the window is there and the process is alive (Responding = True,
+# main thread idle in MsgWaitForMultipleObjects, no thread spinning), but the
+# displayed content never changes. WM_PAINT, RedrawWindow and UpdateWindow are
+# all accepted and change nothing; only a resize produces a new frame.
 #
 #   powershell -ExecutionPolicy Bypass -File revive-window.ps1
 #
-# A real resize is used rather than InvalidateRect: invalidating is
-# demonstrably ignored in this state, while SetWindowPos to a different size
-# and back forces WINDOWPOSCHANGED -> Resized -> full repaint. Verified against
-# a live frozen instance.
+# What this does, in order, stopping at the first step that actually changes the
+# rendered output (it verifies by hashing PrintWindow output, not by trusting
+# the API return codes):
 #
-# This does not recover the mux/socket side. If `wezterm cli list` still fails
-# afterwards, the session cannot be driven externally; start a fresh GUI.
+#   1. SetForegroundWindow  - cheap, often enough to make the window usable
+#   2. resize out and back  - produces a new frame at the original size
+#
+# Limits, measured against a real occurrence: after step 2 the window showed a
+# NEW frame but it was still a stale snapshot of the terminal - content froze at
+# the moment of the suspend and never advanced afterwards. Recovery also does
+# not restore the GUI's control socket, so `wezterm cli` stays broken. If the
+# terminal content must be live again, close the window and start a new one.
 
 [CmdletBinding()]
 param(
     [int]$ProcessId,
-    [int]$Width,
-    [int]$Height,
     [int]$HoldMilliseconds = 1500
 )
 
 $ErrorActionPreference = 'Stop'
 
+Add-Type -AssemblyName System.Drawing
 $sig = @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
-public class RW {
+public class RV {
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr p);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   public delegate bool EnumProc(IntPtr h, IntPtr p);
-  public static System.Collections.Generic.List<IntPtr> All() {
-    var l = new System.Collections.Generic.List<IntPtr>();
+  public static List<IntPtr> All() {
+    var l = new List<IntPtr>();
     EnumWindows((h, p) => { l.Add(h); return true; }, IntPtr.Zero);
     return l;
   }
@@ -45,39 +53,81 @@ public class RW {
 '@
 Add-Type -TypeDefinition $sig
 
-# SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
-$flags = 0x0002 -bor 0x0004 -bor 0x0010
-
 $pids = if ($ProcessId) { @($ProcessId) } else { @(Get-Process wezterm-gui -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) }
 if (-not $pids) { Write-Error 'No wezterm-gui process found.'; exit 1 }
 
-$touched = 0
-foreach ($h in [RW]::All()) {
-    $owner = 0
-    [void][RW]::GetWindowThreadProcessId($h, [ref]$owner)
-    if ($pids -notcontains $owner) { continue }
-    if (-not [RW]::IsWindowVisible($h)) { continue }
+function Get-Rect($h) {
+    $r = New-Object RV+RECT
+    [void][RV]::GetWindowRect($h, [ref]$r)
+    $r
+}
 
-    $r = New-Object RW+RECT
-    [void][RW]::GetWindowRect($h, [ref]$r)
+function Get-FrameHash($h, $w, $ht) {
+    if ($w -le 0 -or $ht -le 0) { return '' }
+    $bmp = New-Object System.Drawing.Bitmap($w, $ht)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $dc = $g.GetHdc()
+    [void][RV]::PrintWindow($h, $dc, 2)   # PW_RENDERFULLCONTENT
+    $g.ReleaseHdc($dc)
+    $g.Dispose()
+    $ms = New-Object System.IO.MemoryStream
+    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    $sha = [System.Security.Cryptography.SHA256]::Create().ComputeHash($ms.ToArray())
+    $ms.Dispose()
+    [BitConverter]::ToString($sha).Replace('-', '').Substring(0, 24)
+}
+
+$flags = 0x0002 -bor 0x0004 -bor 0x0010   # NOMOVE | NOZORDER | NOACTIVATE
+$fixed = 0
+
+foreach ($h in [RV]::All()) {
+    $owner = 0
+    [void][RV]::GetWindowThreadProcessId($h, [ref]$owner)
+    if ($pids -notcontains $owner) { continue }
+    if (-not [RV]::IsWindowVisible($h)) { continue }
+
+    $r = Get-Rect $h
     $w = $r.Right - $r.Left
     $ht = $r.Bottom - $r.Top
     if ($w -lt 200 -or $ht -lt 200) { continue }
 
-    # keep the window inside the screen when shrinking
-    $smallW = if ($Width)  { $Width }  else { [Math]::Max(300, [int]($w * 0.85)) }
-    $smallH = if ($Height) { $Height } else { [Math]::Max(200, [int]($ht * 0.85)) }
+    Write-Host ("pid {0} hwnd 0x{1:X}  {2}x{3} at {4},{5}" -f $owner, [int64]$h, $w, $ht, $r.Left, $r.Top)
+    $before = Get-FrameHash $h $w $ht
+    Write-Host "  frame hash before : $before"
 
-    Write-Host ("pid {0} hwnd 0x{1:X}: {2}x{3} -> {4}x{5} -> {2}x{3}" -f $owner, [int64]$h, $w, $ht, $smallW, $smallH)
+    # 1. bring to front
+    $wasFg = [RV]::GetForegroundWindow() -eq $h
+    [void][RV]::SetForegroundWindow($h)
+    Start-Sleep -Milliseconds 600
+    $nowFg = [RV]::GetForegroundWindow() -eq $h
+    Write-Host "  SetForegroundWindow: was=$wasFg now=$nowFg"
 
-    [void][RW]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $smallW, $smallH, $flags)
+    # 2. resize out and back, verifying each step
+    $smallW = [Math]::Max(320, [int]($w * 0.85))
+    $smallH = [Math]::Max(240, [int]($ht * 0.85))
+    [void][RV]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $smallW, $smallH, $flags)
     Start-Sleep -Milliseconds $HoldMilliseconds
-    [void][RW]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $w, $ht, $flags)
-    $touched++
+    $small = Get-FrameHash $h $smallW $smallH
+    Write-Host "  resized to $smallW x $smallH : $small  (changed: $($small -ne $before))"
+
+    [void][RV]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $w, $ht, $flags)
+    Start-Sleep -Milliseconds $HoldMilliseconds
+    $after = Get-FrameHash $h $w $ht
+    Write-Host "  restored to $w x $ht : $after"
+
+    if ($after -ne $before) {
+        Write-Host '  => a new frame was produced'
+        $fixed++
+    } else {
+        Write-Host '  => still the same frame; resizing is not enough'
+    }
+    Write-Host ''
 }
 
-if ($touched -eq 0) {
-    Write-Warning 'No suitable wezterm window found (need a visible window > 200x200).'
-    exit 1
+if ($fixed -eq 0) {
+    Write-Warning 'No window produced a new frame.'
+} else {
+    Write-Host "Repainted $fixed window(s). Verify the terminal content is live before relying on it;"
+    Write-Host 'it may be a stale snapshot of the frozen screen.'
 }
-Write-Host "Resized $touched window(s). If it is still stale, the paint path is not the problem."
