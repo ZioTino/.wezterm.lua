@@ -24,6 +24,20 @@ it is tuned to one machine and one keyboard layout (en-GB).
 git clone https://github.com/ZioTino/.wezterm.lua.git "$HOME\.config\wezterm"
 ```
 
+This repo uses SHA-256 object hashes instead of the usual SHA-1. Git handles
+that transparently, but note that `git push` fails with
+
+```
+fatal: the receiving end does not support this repository's hash algorithm
+```
+
+if you push *to* it from a SHA-1 repo. The two formats cannot interoperate; the
+remote advertises `object-format=sha256`. To re-create the repo elsewhere:
+
+```powershell
+git init --object-format=sha256
+```
+
 Then create `$HOME\.wezterm.lua`:
 
 ```lua
