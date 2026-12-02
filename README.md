@@ -115,33 +115,41 @@ can be dropped and the default character bindings work again.
 Symptom: with the window fullscreen, disconnecting the dock makes WezTerm stop
 repainting; the only way out is to kill it.
 
-Not fully diagnosed. What is known from reading
+**Not diagnosed.** I have not reproduced it, so everything below is from reading
 `wezterm-gui/src/termwindow/{resize.rs,mod.rs}` and
-`window/src/os/windows/window.rs` (`20261129`):
+`window/src/os/windows/window.rs` at `20261129`, plus the warnings in the local
+logs. Treat the mechanism as a hypothesis, not a finding.
 
-1. The window is on a docked monitor. Fullscreen is tracked by a non-empty
-   `saved_placement`, and `window_state` is `FULL_SCREEN`.
-2. The monitor disappears. Windows moves the window to a remaining monitor,
-   which fires `WM_WINDOWPOSCHANGED` → `wm_size` → `WindowEvent::Resized`.
-3. `TermWindow::resize` runs `scaling_changed`. If the new monitor has a
-   different scale factor, the dpi change makes this a `simple_dpi_change`, so
-   `apply_dimensions` gets `scale_changed_cells = Some(..)` and calls
-   `set_inner_size` to preserve rows/cols at the new dpi.
-4. `apply_dimensions` bails out with
-   `cannot resize window to match .. because window_state is FULL_SCREEN`, but
-   `TermWindow::set_inner_size` already did `self.resizes_pending += 1`.
-5. `SetInnerSizeCompleted` is only dispatched by the window layer *inside* the
-   `can_resize()` branch that was skipped. The counter never returns to zero.
-6. With `resizes_pending > 0`, every `WindowEvent::NeedRepaint` takes the
-   `is_repaint_pending = true` path and never paints again. The window still
-   processes input and still owns the pty, so it looks frozen rather than
-   crashed.
-7. `apply_pending_scale_changes` loops `while self.resizes_pending == 0`, i.e.
-   the condition is inverted — it runs its body only when the counter is zero.
-   This blocks font-scale changes in the same state.
+What is confirmed:
 
-This is a code-reading hypothesis, not yet confirmed against a live repro —
-the point of `WEZTERM_DIAG=1` below is to confirm or kill it.
+1. Fullscreen is tracked by a non-empty `saved_placement`, and `window_state` is
+   `FULL_SCREEN`. `WindowState::can_resize()` is false for `FULL_SCREEN` and
+   `MAXIMIZED`, so every resize request during fullscreen is refused.
+2. When the monitor disappears Windows moves the window to a remaining monitor
+   and fires `WM_WINDOWPOSCHANGED` → `wm_size` → `WindowEvent::Resized` →
+   `TermWindow::resize` → `scaling_changed`.
+3. If the surviving monitor has a different scale factor, the result is a
+   `simple_dpi_change`, so `apply_dimensions` is asked to preserve rows/cols at
+   the new dpi. It refuses and logs
+   `cannot resize window to match .. because window_state is FULL_SCREEN`.
+   Those exact warnings are in `wezterm-gui.exe-log-47940.txt` and `-568.txt`.
+4. WezTerm does not handle `WM_DISPLAYCHANGE` or `WM_DPICHANGED` at all — the
+   Windows `wnd_proc` match arms cover neither, and both fall through to
+   `DefWindowProcW`. Recovery from a display change therefore depends entirely
+   on the incidental `WM_WINDOWPOSCHANGED`.
+5. `saved_placement` is only cleared by `toggle_fullscreen`. Nothing re-checks
+   it after a display change, so after the monitor is gone the window is left
+   with fullscreen bookkeeping for a monitor that no longer exists while
+   `get_window_state` now reports a plain window.
+
+Open question: none of the above stops painting by itself, and the obvious
+counter-leak candidate is ruled out — `apply_dimensions` takes
+`scale_changed_cells` before the resize branch, so `TermWindow::set_inner_size`
+(and its `resizes_pending += 1`) is never reached on this path. The repaint stall
+must come from somewhere else. Two candidates worth testing are a GPU surface
+invalidated by the device change, and the window ending up sized against the
+departed monitor.
+
 
 ### Capturing a repro
 
