@@ -36,10 +36,33 @@ if #wezterm.glob(wallpaper) > 0 then
 end
 
 -- ---------------------------------------------------------------- launch
-wezterm.on('gui-startup', function(cmd)
-  local _, _, window = mux.spawn_window(cmd or {})
-  window:gui_window():toggle_fullscreen()
-end)
+-- Fullscreen is deliberately NOT used here. See "Fullscreen and DPI changes"
+-- in the README: entering FULL_SCREEN or MAXIMIZED before a DPI change leaves
+-- wezterm unable to repaint, permanently. A borderless window sized to the
+-- screen looks the same and does not set the flag.
+if os.getenv 'WEZTERM_FULLSCREEN' == '1' then
+  -- opt-in escape hatch, will hit the bug on a dpi change
+  wezterm.on('gui-startup', function(cmd)
+    local _, _, window = mux.spawn_window(cmd or {})
+    window:gui_window():toggle_fullscreen()
+  end)
+else
+  config.window_decorations = 'NONE'
+  wezterm.on('gui-startup', function(cmd)
+    local _, _, window = mux.spawn_window(cmd or {})
+    local gui = window:gui_window()
+    -- A plain window has no title bar to grab, so size it to the screen.
+    --
+    -- One pixel short on purpose: wezterm reports FULL_SCREEN whenever the
+    -- window rect exactly equals the monitor rect (get_window_state in
+    -- window/src/os/windows/window.rs), and that flag is what breaks repaints
+    -- after a DPI change. 1536x959 is indistinguishable from 1536x960 with no
+    -- decorations, but it is not FULL_SCREEN.
+    local screen = wezterm.gui.screens().active
+    gui:set_position(screen.x, screen.y)
+    gui:set_inner_size(screen.width, screen.height - 1)
+  end)
+end
 
 -- ------------------------------------------------------------------ keys
 -- Splits on the same shortcuts as the wezterm defaults:

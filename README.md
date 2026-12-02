@@ -119,10 +119,11 @@ it WezTerm falls back silently and the tab bar glyphs break.
 `$HOME\Documents\Tino\CORSAIR_2022_Wallpaper_01_dark.jpg`. It is only set if the
 file exists, so a clone on another machine starts without a broken background.
 
-## Debugging the post-suspend freeze
+## Debugging a frozen window
 
-Known symptom: after a Modern Standby (sleep/lock) cycle the window stays
-visible but never draws again. `tools/` has three scripts for it.
+Known symptom: the window stays visible but never draws again. Root cause
+found, see [Fullscreen and DPI changes](#fullscreen-and-dpi-changes).
+`tools/` has three scripts for capturing and attempting a recovery.
 
 ### `start-debug.ps1`
 
@@ -150,3 +151,52 @@ seconds apart.
 
 Tries `AttachThreadInput` + `SetForegroundWindow`, then a resize, then
 `DwmFlush`, verifying each step by hashing `PrintWindow` output.
+
+## Fullscreen and DPI changes
+
+Do not run this config fullscreen. Use the borderless window mode below instead.
+
+Entering `FULL_SCREEN` or `MAXIMIZED` and then hitting a DPI change leaves
+WezTerm permanently unable to repaint: the window stays visible, keeps
+responding to input, and logs `NeedRepaint` on every invalidation, but draws
+nothing. The only way out is to close it.
+
+Cause, confirmed from a debug log of a real occurrence and from the source:
+
+- `TermWindow::set_inner_size` (wezterm-gui/src/termwindow/mod.rs) increments
+  `resizes_pending` and expects the window backend to decrement it by
+  dispatching `WindowEvent::SetInnerSizeCompleted`.
+- On Windows, `WindowOps::set_inner_size` (window/src/os/windows/window.rs) only
+  dispatches that event on the `window_state.can_resize()` branch. `FULL_SCREEN`
+  and `MAXIMIZED` both fail `can_resize()`, so the event is never sent and the
+  counter never returns to zero.
+- While `resizes_pending > 0`, `WindowEvent::NeedRepaint` is deflected into
+  `is_repaint_pending` and no paint is started. Forever.
+
+The trigger is `scaling_changed` deciding it is a `simple_dpi_change` and asking
+`apply_dimensions` to preserve rows/cols at the new DPI. `apply_dimensions`
+refuses the size change correctly (it would resize a fullscreen window), but the
+bookkeeping is left unbalanced.
+
+In the captured log this looked like 50 consecutive `NeedRepaint` events and 94
+paints per second dropping to zero, with `FocusChanged(false)` from WIN+L right
+after the DPI change.
+
+Fix proposed in `ZioTino/wezterm`, branch
+`fix/windows-set-inner-size-completed`: dispatch the completion event in the
+refused branch too, so every request is settled exactly once. macOS, X11 and
+Wayland already do this unconditionally.
+
+### Workaround used here
+
+`wezterm.lua` sets `window_decorations = 'NONE'` and sizes the window to
+`screen.height - 1`. Fullscreen-looking, but the window rect never equals the
+monitor rect, so `get_window_state()` does not report `FULL_SCREEN` and a DPI
+change takes the normal resize path.
+
+The one pixel matters: WezTerm classifies the window as fullscreen only when its
+rect exactly matches the monitor rect. `1536x959` on a `1536x960` panel is
+indistinguishable from fullscreen with no decorations, without the flag.
+
+Set `WEZTERM_FULLSCREEN=1` to get real fullscreen back once a fixed build is
+installed.
