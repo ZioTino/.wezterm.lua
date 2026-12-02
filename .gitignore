@@ -1,0 +1,10 @@
+# WezTerm runtime artefacts, if the repo is ever cloned next to the config dir
+wezterm-diag.log
+*.log
+
+# Editor / OS cruft
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
