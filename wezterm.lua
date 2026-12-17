@@ -10,8 +10,16 @@ local mux = wezterm.mux
 
 local config = wezterm.config_builder()
 
+-- Several settings below are Windows-only: the WSL default prog, the borderless
+-- window workaround, and the `phys:` bindings chosen for an en-GB layout.
+local is_windows = wezterm.target_triple:find 'windows' ~= nil
+
 -- ---------------------------------------------------------------- shell
-config.default_prog = { 'wsl.exe', '--cd', '~' }
+if is_windows then
+  config.default_prog = { 'wsl.exe', '--cd', '~' }
+end
+-- On other platforms leave default_prog unset so the login shell from passwd
+-- ($SHELL) is used.
 
 -- ----------------------------------------------------------- appearance
 config.font = wezterm.font 'CaskaydiaCove Nerd Font'
@@ -30,9 +38,15 @@ config.window_close_confirmation = 'NeverPrompt'
 
 -- Wallpaper is resolved from HOME instead of being hardcoded to one machine.
 -- Only set it if the file is actually there, so a fresh clone doesn't break.
-local wallpaper = wezterm.home_dir .. '/Documents/Tino/CORSAIR_2022_Wallpaper_01_dark.jpg'
-if #wezterm.glob(wallpaper) > 0 then
-  config.window_background_image = wallpaper
+local wallpaper_candidates = {
+  wezterm.home_dir .. '/Documents/Tino/CORSAIR_2022_Wallpaper_01_dark.jpg',
+  wezterm.home_dir .. '/Pictures/CORSAIR_2022_Wallpaper_01_dark.jpg',
+}
+for _, wallpaper in ipairs(wallpaper_candidates) do
+  if #wezterm.glob(wallpaper) > 0 then
+    config.window_background_image = wallpaper
+    break
+  end
 end
 
 -- ---------------------------------------------------------------- launch
@@ -40,7 +54,11 @@ end
 -- in the README: entering FULL_SCREEN or MAXIMIZED before a DPI change leaves
 -- wezterm unable to repaint, permanently. A borderless window sized to the
 -- screen looks the same and does not set the flag.
-if os.getenv 'WEZTERM_FULLSCREEN' == '1' then
+if not is_windows then
+  -- The borderless workaround below exists only because of the Windows
+  -- set_inner_size/DPI bug. Everywhere else the real window manager does the
+  -- right thing, so keep normal decorations and default sizing.
+elseif os.getenv 'WEZTERM_FULLSCREEN' == '1' then
   -- opt-in escape hatch, will hit the bug on a dpi change
   wezterm.on('gui-startup', function(cmd)
     local _, _, window = mux.spawn_window(cmd or {})
@@ -68,8 +86,9 @@ end
 -- Splits on the same shortcuts as the wezterm defaults:
 --   CTRL+ALT+SHIFT+'  split vertically   (new pane below)
 --   CTRL+ALT+SHIFT+5  split horizontally (new pane to the right)
+-- and CTRL+ALT+SHIFT+W to close a pane.
 --
--- They are bound to *physical* keys on purpose. On an en-GB layout
+-- The split keys are bound to *physical* keys on purpose. On an en-GB layout
 -- ALTGR+SHIFT+' is the dead diaeresis key and ALTGR+SHIFT+5 is dead '^',
 -- and ctrl+alt+shift is really altgr+shift on Windows. wezterm probes dead
 -- keys for SHIFT|CTRL, ALT and RIGHT_ALT, but not for SHIFT|RIGHT_ALT, so a
@@ -78,41 +97,29 @@ end
 -- A phys: binding is matched against the raw key event before ToUnicode()
 -- runs, so the dead-key path is never reached. Upstream: wezterm#3809.
 --
--- Tradeoff: these two combos can no longer start the dead keys above, so
--- typing e-umlaut / a-circumflex etc. through them is gone. If you'd rather
--- keep those dead keys, comment out the two entries below and use the
--- letter-based alternatives at the bottom of this block instead.
-config.keys = {
-  {
-    key = 'phys:Quote',
-    mods = 'CTRL|ALT|SHIFT',
-    action = act.SplitVertical { domain = 'CurrentPaneDomain' },
-  },
-  {
-    key = 'phys:5',
-    mods = 'CTRL|ALT|SHIFT',
-    action = act.SplitHorizontal { domain = 'CurrentPaneDomain' },
-  },
-  -- Companion to the two above: close a pane without the command palette.
-  -- CTRL+SHIFT+W (the default) closes the whole tab.
-  {
-    key = 'phys:W',
-    mods = 'CTRL|ALT|SHIFT',
-    action = act.CloseCurrentPane { confirm = false },
-  },
+-- Tradeoff: on Windows these two combos can no longer start the dead keys
+-- above, so typing e-umlaut / a-circumflex through them is gone. On Linux
+-- RALT is level3 under us-intl/alt-intl, so CTRL+ALT+SHIFT+' cannot be
+-- delivered at all and the letter alternatives (V/H) are used instead.
+config.keys = {}
 
-  -- Dead-key-safe alternatives, unused by default.
-  -- {
-  --   key = 'phys:V',
-  --   mods = 'CTRL|ALT|SHIFT',
-  --   action = act.SplitVertical { domain = 'CurrentPaneDomain' },
-  -- },
-  -- {
-  --   key = 'phys:H',
-  --   mods = 'CTRL|ALT|SHIFT',
-  --   action = act.SplitHorizontal { domain = 'CurrentPaneDomain' },
-  -- },
-}
+-- Close a pane without the command palette. CTRL+SHIFT+W (the default) closes
+-- the whole tab. The W binding is safe on every layout.
+table.insert(config.keys, {
+  key = 'phys:W',
+  mods = 'CTRL|ALT|SHIFT',
+  action = act.CloseCurrentPane { confirm = false },
+})
+
+local split_keys = is_windows and { vertical = 'phys:Quote', horizontal = 'phys:5' }
+  or { vertical = 'phys:V', horizontal = 'phys:H' }
+
+for _, bind in ipairs {
+  { split_keys.vertical, act.SplitVertical { domain = 'CurrentPaneDomain' } },
+  { split_keys.horizontal, act.SplitHorizontal { domain = 'CurrentPaneDomain' } },
+} do
+  table.insert(config.keys, { key = bind[1], mods = 'CTRL|ALT|SHIFT', action = bind[2] })
+end
 
 -- --------------------------------------------------------------- bar.wezterm
 local bar = wezterm.plugin.require 'https://github.com/adriankarlen/bar.wezterm'

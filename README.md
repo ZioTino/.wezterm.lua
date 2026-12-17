@@ -2,8 +2,15 @@
 
 Personal [WezTerm](https://wezterm.org) configuration.
 
-Windows 11 + WSL. Nightly `20261129-230159`. Not a general-purpose starter config —
-it is tuned to one machine and one keyboard layout (en-GB).
+Two machines:
+
+- Windows 11 + WSL. Nightly `20261129-230159`. Not a general-purpose starter config —
+  it is tuned to one machine and one keyboard layout (en-GB).
+- Pop!_OS 24.04, COSMIC/Wayland. Nightly `20260802-174340-fa0a1da0`.
+
+`wezterm.lua` is shared; everything Windows-specific (WSL shell, borderless
+window workaround, dead-key split bindings) is gated on
+`wezterm.target_triple`.
 
 ## Layout
 
@@ -20,9 +27,45 @@ it is tuned to one machine and one keyboard layout (en-GB).
 
 ## Install
 
+### Windows
+
 ```powershell
 git clone https://github.com/ZioTino/.wezterm.lua.git "$HOME\.config\wezterm"
 ```
+
+### Linux (no root)
+
+Not packaged for Ubuntu 24.04, and the AppImage is enough on its own:
+
+```bash
+# nightly AppImage, extracted so startup does not depend on FUSE
+git clone https://github.com/ZioTino/.wezterm.lua.git "$HOME/.config/wezterm"
+mkdir -p "$HOME/.local/share/wezterm" "$HOME/.local/bin"
+cd /tmp && curl -fLO \
+  https://github.com/wezterm/wezterm/releases/download/nightly/WezTerm-nightly-Ubuntu24.04.AppImage
+curl -fLO \
+  https://github.com/wezterm/wezterm/releases/download/nightly/WezTerm-nightly-Ubuntu24.04.AppImage.sha256
+sha256sum -c WezTerm-nightly-Ubuntu24.04.AppImage.sha256
+chmod +x WezTerm-nightly-Ubuntu24.04.AppImage
+./WezTerm-nightly-Ubuntu24.04.AppImage --appimage-extract
+mv squashfs-root "$HOME/.local/share/wezterm/app"
+```
+
+`$HOME/.local/bin/wezterm` then has to be a wrapper, not a symlink: the AppImage
+bundle ships its own shared libraries, so `LD_LIBRARY_PATH` must point at
+`app/usr/lib`.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+appdir="${HOME}/.local/share/wezterm/app"
+export LD_LIBRARY_PATH="${appdir}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+exec "${appdir}/usr/bin/wezterm" "$@"
+```
+
+`$HOME/.local/share/applications/wezterm.desktop` (icon from
+`app/org.wezfurlong.wezterm.png`) makes it show up in the launcher with
+`Exec=/home/<user>/.local/bin/wezterm start --cwd .`.
 
 This repo uses SHA-256 object hashes instead of the usual SHA-1. Git handles
 that transparently, but note that `git push` fails with
@@ -102,22 +145,31 @@ to create its own agent symlink.
 
 | Binding | Action |
 | --- | --- |
-| `CTRL+ALT+SHIFT+'` | split vertically (new pane below) |
-| `CTRL+ALT+SHIFT+5` | split horizontally (new pane to the right) |
+| `CTRL+ALT+SHIFT+'` (Windows) | split vertically (new pane below) |
+| `CTRL+ALT+SHIFT+5` (Windows) | split horizontally (new pane to the right) |
+| `CTRL+ALT+SHIFT+V` (Linux) | split vertically (new pane below) |
+| `CTRL+ALT+SHIFT+H` (Linux) | split horizontally (new pane to the right) |
 | `CTRL+ALT+SHIFT+W` | close current pane |
 | `CTRL+SHIFT+←/→/↑/↓` | move between panes (default) |
 | `CTRL+SHIFT+Z` | zoom pane (default) |
 
+Linux uses letters because `CTRL+ALT+SHIFT` there is `ALTGR+SHIFT` only when
+RALT is not level3; on the `us`/`alt-intl` layout it is, so the quote key never
+arrives as a modified key.
+
 ## Fonts
 
 Needs [CaskaydiaCove Nerd Font](https://github.com/ryanoasis/nerd-fonts). Without
-it WezTerm falls back silently and the tab bar glyphs break.
+it WezTerm falls back silently and the tab bar glyphs break. On Linux it is
+picked up by fontconfig, so a drop-in under `~/.local/share/fonts/` is enough
+(`fc-list : family | grep Caskaydia` to confirm).
 
 ## Wallpaper
 
 `window_background_image` points at
-`$HOME\Documents\Tino\CORSAIR_2022_Wallpaper_01_dark.jpg`. It is only set if the
-file exists, so a clone on another machine starts without a broken background.
+`$HOME/Documents/Tino/CORSAIR_2022_Wallpaper_01_dark.jpg`, falling back to
+`$HOME/Pictures/...`. It is only set if the file exists, so a clone on another
+machine starts without a broken background.
 
 ## Debugging a frozen window
 
@@ -153,6 +205,9 @@ Tries `AttachThreadInput` + `SetForegroundWindow`, then a resize, then
 `DwmFlush`, verifying each step by hashing `PrintWindow` output.
 
 ## Fullscreen and DPI changes
+
+Windows only. `wezterm.lua` skips the whole workaround when
+`wezterm.target_triple` is not Windows.
 
 Do not run this config fullscreen. Use the borderless window mode below instead.
 
